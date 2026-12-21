@@ -6,7 +6,7 @@
 
 An original, offline browser flight game built for the make.fun “Make the best flight game” bounty.
 
-You are **Kunkun**, a cheerful yellow kangaroo courier flying a little propeller plane over a bright archipelago. Thread glowing delivery rings, collect fuel stars, drop parcels onto island **POST** pads, dodge storm clouds and birds, watch altitude, speed, heading, fuel and hull on the HUD, and complete three delivery routes before time runs out.
+You are **Kunkun**, a cheerful yellow kangaroo courier flying a little propeller plane over a bright archipelago. Thread glowing delivery rings, collect fuel stars, drop parcels onto island **POST** pads, dodge storm clouds and birds, watch altitude, speed, fuel and hull gauges, a compass tape, route-progress pips and a next-ring guide arrow on the HUD, ride out crosswind gusts, skim storm clouds for near-miss bonuses, and complete three delivery routes before time runs out. Parcels float down under pink parachutes, hot-air balloons and a lighthouse dot the archipelago, and the landing gear drops on final approach.
 
 ## Play
 

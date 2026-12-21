@@ -50,13 +50,13 @@ const S = {
   ringsHit: 0, parcels: 0, combo: 0, hull: 100, fuel: 100, distance: 0,
   x: 0, y: 0, vx: 0, vy: 0, bank: 0, pitch: 0, speed: 148, heading: 42,
   shake: 0, flash: 0, message: '', messageT: 0, muted: false, finished: false,
-  rings: [], clouds: [], islands: [], birds: [], stars: [], drops: [], particles: [],
+  rings: [], clouds: [], islands: [], birds: [], stars: [], drops: [], particles: [], popups: [], wind: 0, gustT: 6, nearMiss: 0,
 };
 try { S.best = Number(localStorage.getItem('kunkun-sky-courier-best') || 0) || 0; } catch {}
 
 function makeWorld() {
   const r = mulberry32(seed + S.route * 101);
-  S.rings = []; S.clouds = []; S.islands = []; S.birds = []; S.stars = []; S.drops = []; S.particles = [];
+  S.rings = []; S.clouds = []; S.islands = []; S.birds = []; S.stars = []; S.drops = []; S.particles = []; S.popups = []; S.wind = 0; S.gustT = 6; S.nearMiss = 0;
   for (let i = 0; i < 16; i++) {
     S.rings.push({ z: 650 + i * 620, x: (r() * 2 - 1) * 0.62, y: (r() * 2 - 1) * 0.42, r: 0.34, hit: false, passed: false, hue: i % 3 });
     S.clouds.push({ z: 900 + i * 560 + r() * 220, x: (r() * 2 - 1) * 0.95, y: (r() * 2 - 1) * 0.55, s: 0.7 + r() * 0.8, storm: i % 3 === 0, hit: false });
@@ -123,6 +123,9 @@ function dropParcel() {
 function burst(x, y, color, n = 22) {
   for (let i = 0; i < n; i++) S.particles.push({ x, y, vx: (rand() - .5) * 260, vy: (rand() - .5) * 260, t: 0, life: .55 + rand() * .5, color, s: 2 + rand() * 4 });
 }
+function popup(text, color = '#ffd84d') {
+  S.popups.push({ text, color, x: W / 2 + S.x * W * .27, y: H * .42 + S.y * H * .2, t: 0 });
+}
 function finish(win, why) {
   S.screen = 'end'; S.finished = win; S.message = why;
   if (S.score > S.best) { S.best = S.score; try { localStorage.setItem('kunkun-sky-courier-best', String(S.best)); } catch {} }
@@ -145,6 +148,11 @@ function update(dt) {
   const boost = keys.has('shift');
   S.speed = lerp(S.speed, boost ? 228 : 148, .035);
   S.heading = (S.heading + S.vx * dt * 9 + 360) % 360;
+  // Crosswind gusts arrive with a warning, then push the plane sideways for a few seconds.
+  S.gustT -= dt;
+  if (S.gustT < 1.2 && S.gustT > 0 && S.messageT <= 0) { S.message = 'Crosswind coming…'; S.messageT = 1.1; }
+  if (S.gustT <= 0) { S.wind = (rand() < .5 ? -1 : 1) * (.16 + rand() * .14); S.gustT = 9 + rand() * 7; }
+  S.wind = lerp(S.wind, 0, dt * .22); S.x = clamp(S.x + S.wind * dt, -.92, .92);
   S.fuel -= dt * (boost ? 1.55 : .82); S.distance += S.speed * dt / 100;
   moveWorld(dt);
 
@@ -155,7 +163,7 @@ function update(dt) {
       if (d < ring.r) {
         ring.hit = true; S.ringsHit++; S.combo++; const pts = 250 + S.combo * 50;
         S.score += pts; S.message = 'Ring threaded! +' + pts; S.messageT = 1.6; chime();
-        burst(W / 2 + S.x * W * .28, H * .58 + S.y * H * .24, '#ffd84d', 28);
+        burst(W / 2 + S.x * W * .28, H * .58 + S.y * H * .24, '#ffd84d', 28); popup('+' + pts);
         if (S.ringsHit >= ROUTES[S.route].rings) {
           if (S.route < ROUTES.length - 1) { S.score += Math.round(S.left) * 10; reset(S.route + 1); return; }
           finish(true, 'All routes delivered — smooth landing, Kunkun!'); return;
@@ -170,16 +178,23 @@ function update(dt) {
       else { S.speed = 105; S.message = 'Through the clouds…'; S.messageT = 1.2; }
     }
   }
+  for (const c of S.clouds) {
+    if (c.storm && !c.near && c.z < 90 && c.z > -60) {
+      const d = Math.hypot(S.x - c.x, S.y - c.y);
+      if (d >= .34 * c.s && d < .52 * c.s) { c.near = true; S.nearMiss++; S.score += 75; popup('Near miss +75', '#7ee7ff'); }
+    }
+  }
   for (const st of S.stars) if (!st.got && st.z < 110 && Math.hypot(S.x - st.x, S.y - st.y) < .3) {
     st.got = true; S.fuel = clamp(S.fuel + 18, 0, 100); S.score += 100; S.message = 'Fuel star +18'; S.messageT = 1.4; beep(1174, .14);
   }
   for (const d of S.drops) {
     d.t += dt; d.z += S.speed * dt * 1.7; d.vy += dt; d.y += d.vy * dt * .55;
     const pad = S.islands.find(i => i.pad && Math.abs(i.z - d.z) < 90 && Math.abs(i.x - d.x) < .45);
-    if (pad && !d.done) { d.done = true; S.parcels++; S.score += 400; S.message = 'Parcel delivered! +400'; S.messageT = 1.8; chime(); }
+    if (pad && !d.done) { d.done = true; S.parcels++; S.score += 400; popup('Parcel +400', '#7ee787'); S.message = 'Parcel delivered! +400'; S.messageT = 1.8; chime(); }
   }
   S.drops = S.drops.filter(d => d.t < 2.4 && !d.done);
   S.particles = S.particles.filter(p => (p.t += dt) < p.life);
+  S.popups = S.popups.filter(p => (p.t += dt) < 1.25);
   for (const p of S.particles) { p.x += p.vx * dt; p.y += p.vy * dt + 90 * dt; }
   S.shake = Math.max(0, S.shake - dt * 34); S.flash = Math.max(0, S.flash - dt);
   if (S.hull <= 0) finish(false, 'Too many storm bumps — the courier needs repairs.');
@@ -217,6 +232,15 @@ function drawSky() {
   ctx.beginPath(); ctx.moveTo(0, H * .55);
   for (let i = 0; i <= 10; i++) ctx.lineTo(W * i / 10, H * (.55 - .06 - .1 * Math.abs(Math.sin(i * 1.7 + S.route))));
   ctx.lineTo(W, H * .55); ctx.closePath(); ctx.fill();
+  // hot-air balloons drifting over the archipelago
+  for (let i = 0; i < 3; i++) {
+    const bx = ((i * 431 + S.time * (6 + i * 3)) % (W + 240)) - 120, by = H * (.2 + i * .09) + Math.sin(S.time * .6 + i * 2) * 12;
+    const cols = [['#e4573d', '#ffd84d'], ['#1597b8', '#fff'], ['#ff6b9a', '#7ee7ff']][i];
+    for (let k = -2; k <= 2; k++) { ctx.fillStyle = cols[Math.abs(k) % 2]; ctx.beginPath(); ctx.ellipse(bx + k * 13, by, 15, 30, 0, 0, TAU); ctx.fill(); }
+    ctx.strokeStyle = 'rgba(60,40,20,.7)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(bx - 18, by + 24); ctx.lineTo(bx - 8, by + 46); ctx.moveTo(bx + 18, by + 24); ctx.lineTo(bx + 8, by + 46); ctx.stroke();
+    ctx.fillStyle = '#8a5a2b'; ctx.fillRect(bx - 11, by + 46, 22, 15);
+  }
   // sea
   const sea = ctx.createLinearGradient(0, H * .54, 0, H);
   sea.addColorStop(0, route.sea); sea.addColorStop(1, '#0a5f83');
@@ -233,6 +257,7 @@ function drawIsland(i) {
   if (p.x < -420 * s || p.x > W + 420 * s) return;
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(s, s);
   ctx.fillStyle = 'rgba(0,70,90,.22)'; ctx.beginPath(); ctx.ellipse(0, 34, 250, 42, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.16)'; ctx.beginPath(); ctx.ellipse(0, 58, 190, 20, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = '#f4d58a'; ctx.beginPath(); ctx.ellipse(0, 18, 240, 58, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = i.hue > .5 ? '#37b06f' : '#25a05e';
   ctx.beginPath(); ctx.ellipse(0, -8, 205, 72, 0, Math.PI, TAU); ctx.quadraticCurveTo(120, 38, 0, 34); ctx.quadraticCurveTo(-130, 38, -205, -8); ctx.fill();
@@ -250,6 +275,16 @@ function drawIsland(i) {
     ctx.strokeStyle = '#1d8a4c'; ctx.lineWidth = 6;
     for (let f = -2; f <= 2; f++) { ctx.beginPath(); ctx.moveTo(px + lean, -104); ctx.quadraticCurveTo(px + lean + f * 24, -126, px + lean + f * 42, -104 + Math.abs(f) * 9); ctx.stroke(); }
     ctx.strokeStyle = '#7a4b2a'; ctx.lineWidth = 7;
+  }
+  // lighthouse with a sweeping beam on some islands
+  if (i.hue > .62) {
+    ctx.fillStyle = '#fff'; ctx.fillRect(158, -118, 30, 96);
+    ctx.fillStyle = '#e4573d'; ctx.fillRect(158, -96, 30, 18); ctx.fillRect(158, -62, 30, 18);
+    ctx.fillStyle = '#334155'; ctx.fillRect(152, -132, 42, 16);
+    ctx.fillStyle = '#ffe66d'; ctx.beginPath(); ctx.arc(173, -124, 8, 0, TAU); ctx.fill();
+    const beam = ctx.createLinearGradient(173, -124, 420, -160);
+    beam.addColorStop(0, 'rgba(255,230,109,.5)'); beam.addColorStop(1, 'rgba(255,230,109,0)');
+    ctx.fillStyle = beam; ctx.beginPath(); ctx.moveTo(173, -124); ctx.lineTo(430, -190); ctx.lineTo(430, -96); ctx.closePath(); ctx.fill();
   }
   if (i.pad) {
     ctx.fillStyle = '#334155'; ctx.beginPath(); ctx.ellipse(0, 28, 92, 22, 0, 0, TAU); ctx.fill();
@@ -310,7 +345,7 @@ function drawStar(st) {
 function drawRunway() {
   // A home runway far ahead, growing as the route nears completion.
   const done = S.ringsHit / ROUTES[S.route].rings;
-  const p = project(.08, .66, 5200 - done * 3600), s = p.p;
+  const p = project(.42, .68, 4600 - done * 3900), s = p.p * 1.25;
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(s, s);
   ctx.fillStyle = '#f4d58a'; ctx.beginPath(); ctx.ellipse(0, 30, 330, 70, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = '#334155'; ctx.beginPath(); ctx.moveTo(-58, 58); ctx.lineTo(-24, -54); ctx.lineTo(24, -54); ctx.lineTo(58, 58); ctx.closePath(); ctx.fill();
@@ -330,6 +365,12 @@ function drawPlane() {
   ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
   for (const [x, y, len] of [[-300, -70, 82], [-318, 24, 104], [232, -82, 76], [248, 18, 96]]) {
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (x < 0 ? -len : len), y); ctx.stroke();
+  }
+  // wingtip contrails curling behind the plane
+  ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 7;
+  for (const dir of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(dir * 292, 52);
+    ctx.quadraticCurveTo(dir * 330, 120, dir * (300 + Math.sin(S.time * 4 + dir) * 22), 205); ctx.stroke();
   }
   // main wings, swept slightly back, with roundels and navigation lights
   for (const dir of [-1, 1]) {
@@ -386,6 +427,15 @@ function drawPlane() {
   ctx.strokeStyle = '#6b3410'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(-42, -48); ctx.quadraticCurveTo(0, -34, 42, -48); ctx.stroke();
   ctx.fillStyle = '#ffd21f';
   ctx.beginPath(); ctx.ellipse(-48, 22, 15, 11, -.5, 0, TAU); ctx.ellipse(48, 22, 15, 11, .5, 0, TAU); ctx.fill();
+  // landing gear drops on final approach
+  if (S.ringsHit >= ROUTES[S.route].rings - 2 && S.screen === 'play') {
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    for (const dir of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(dir * 34, 92); ctx.lineTo(dir * 52, 138); ctx.stroke();
+      ctx.fillStyle = '#1f2937'; ctx.beginPath(); ctx.ellipse(dir * 54, 146, 13, 17, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#e5e7eb'; ctx.beginPath(); ctx.arc(dir * 54, 146, 5, 0, TAU); ctx.fill();
+    }
+  }
   // nose cone and propeller arc ahead of the plane
   ctx.fillStyle = '#d63c2f'; ctx.beginPath(); ctx.ellipse(0, -132, 22, 18, 0, 0, TAU); ctx.fill();
   ctx.save(); ctx.translate(0, -140); ctx.rotate(S.time * 30);
@@ -414,7 +464,7 @@ function drawHUD() {
   gauge(196, H - 76, 54, 'SPEED', Math.round(S.speed), 'km/h', S.speed / 260, '#ffd84d');
   gauge(W - 76, H - 76, 54, 'FUEL', Math.max(0, Math.round(S.fuel)), '%', S.fuel / 100, S.fuel < 25 ? '#ff5a5a' : '#7ee787');
   // top bar
-  ctx.fillStyle = 'rgba(8,32,52,.68)'; rr(18, 16, Math.min(560, W - 36), 76, 18); ctx.fill();
+  ctx.fillStyle = 'rgba(8,32,52,.68)'; rr(18, 16, Math.min(405, W - 36), 76, 18); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.font = '900 25px system-ui';
   ctx.fillText('✉ ' + ROUTES[S.route].name, 38, 49);
   ctx.font = '700 18px system-ui'; ctx.fillStyle = '#cfefff';
@@ -431,9 +481,50 @@ function drawHUD() {
     rr(W / 2 - w / 2, 104, w, 52, 26); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.fillText(S.message, W / 2, 139);
   }
+  // compass tape across the top centre
+  ctx.fillStyle = 'rgba(8,32,52,.68)'; rr(W / 2 - 160, 16, 320, 44, 14); ctx.fill();
+  ctx.textAlign = 'center'; ctx.font = '800 16px system-ui';
+  for (let d = -50; d <= 50; d += 10) {
+    const hdg = ((Math.round(S.heading) + d) % 360 + 360) % 360;
+    const label = hdg === 0 ? 'N' : hdg === 90 ? 'E' : hdg === 180 ? 'S' : hdg === 270 ? 'W' : String(Math.round(hdg / 10)).padStart(2, '0');
+    ctx.fillStyle = d === 0 ? '#ffd84d' : '#cfefff';
+    ctx.fillText(label, W / 2 + d * 3, 44);
+    ctx.fillRect(W / 2 + d * 3 - 1, 48, 2, d === 0 ? 9 : 5);
+  }
+  ctx.fillStyle = '#ffd84d'; ctx.beginPath(); ctx.moveTo(W / 2 - 7, 16); ctx.lineTo(W / 2 + 7, 16); ctx.lineTo(W / 2, 26); ctx.closePath(); ctx.fill();
+  // route progress bar with ring pips
+  const total = ROUTES[S.route].rings, bw = Math.min(520, W - 80), bx = W / 2 - bw / 2, by = H - 34;
+  ctx.fillStyle = 'rgba(8,32,52,.68)'; rr(bx - 14, by - 16, bw + 28, 38, 16); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(bx, by + 3); ctx.lineTo(bx + bw, by + 3); ctx.stroke();
+  ctx.strokeStyle = '#ffd84d'; ctx.beginPath(); ctx.moveTo(bx, by + 3); ctx.lineTo(bx + bw * S.ringsHit / total, by + 3); ctx.stroke();
+  for (let i = 0; i <= total; i++) {
+    ctx.fillStyle = i <= S.ringsHit ? '#ffd84d' : '#8fb8cc';
+    ctx.beginPath(); ctx.arc(bx + bw * i / total, by + 3, i === total ? 7 : 5, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = '#fff'; ctx.font = '800 15px system-ui'; ctx.fillText('✈', bx + bw * S.ringsHit / total, by - 6);
+  // guide arrow toward the next ring, with distance
+  const next = S.rings.find(r => !r.passed && r.z > 60);
+  if (next && S.screen === 'play') {
+    const dx = next.x - S.x, dy = next.y - S.y, ang = Math.atan2(dy, dx);
+    const gx = W / 2 + S.x * W * .27, gy = H * .66 + S.y * H * .22 - 190;
+    ctx.save(); ctx.translate(gx, gy); ctx.rotate(ang);
+    ctx.fillStyle = '#ffd84d'; ctx.shadowColor = '#ffd84d'; ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.moveTo(26, 0); ctx.lineTo(-14, -13); ctx.lineTo(-6, 0); ctx.lineTo(-14, 13); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(8,32,52,.72)'; const label = 'NEXT RING ' + Math.max(0, Math.round(next.z / 10)) + ' m';
+    ctx.font = '800 15px system-ui'; const tw = ctx.measureText(label).width + 24;
+    rr(gx - tw / 2, gy - 48, tw, 28, 14); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(label, gx, gy - 29);
+  }
+  if (Math.abs(S.wind) > .05) {
+    ctx.fillStyle = 'rgba(8,32,52,.72)'; rr(W / 2 - 92, 66, 184, 32, 16); ctx.fill();
+    ctx.fillStyle = '#7ee7ff'; ctx.font = '900 17px system-ui';
+    ctx.fillText((S.wind > 0 ? 'WIND →→ ' : '←← WIND ') + Math.round(Math.abs(S.wind) * 90) + ' kt', W / 2, 88);
+  }
 }
 function panel(title, lines, button) {
-  const w = Math.min(680, W - 40), h = 330, x = W / 2 - w / 2, y = H / 2 - h / 2 - 30;
+  const w = Math.min(680, W - 40), h = 330, x = W / 2 - w / 2, y = Math.max(28, H / 2 - h / 2 - 118);
   ctx.fillStyle = 'rgba(7,34,56,.82)'; rr(x, y, w, h, 30); ctx.fill();
   ctx.strokeStyle = 'rgba(255,216,77,.9)'; ctx.lineWidth = 3; rr(x, y, w, h, 30); ctx.stroke();
   ctx.textAlign = 'center'; ctx.fillStyle = '#ffd84d'; ctx.font = '900 52px system-ui';
@@ -456,11 +547,21 @@ function draw() {
   [...S.clouds].sort(far).forEach(drawCloud);
   for (const d of S.drops) {
     const p = project(d.x, d.y + d.t * .35, d.z);
+    ctx.fillStyle = '#ff6b9a'; ctx.beginPath(); ctx.arc(p.x, p.y - 26 * p.p, 30 * p.p, Math.PI, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(p.x - 28 * p.p, p.y - 26 * p.p); ctx.lineTo(p.x, p.y - 10 * p.p);
+    ctx.moveTo(p.x + 28 * p.p, p.y - 26 * p.p); ctx.lineTo(p.x, p.y - 10 * p.p); ctx.stroke();
     ctx.fillStyle = '#b9793f'; rr(p.x - 16 * p.p, p.y - 12 * p.p, 32 * p.p, 24 * p.p, 4); ctx.fill();
     ctx.strokeStyle = '#7c4a21'; ctx.strokeRect(p.x - 16 * p.p, p.y - 12 * p.p, 32 * p.p, 24 * p.p);
   }
   drawPlane();
   for (const p of S.particles) { ctx.globalAlpha = 1 - p.t / p.life; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, TAU); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  for (const p of S.popups) {
+    ctx.globalAlpha = 1 - p.t / 1.25; ctx.textAlign = 'center';
+    ctx.font = '900 34px system-ui'; ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(8,32,52,.75)';
+    const yy = p.y - p.t * 64; ctx.strokeText(p.text, p.x, yy); ctx.fillStyle = p.color; ctx.fillText(p.text, p.x, yy);
+  }
   ctx.globalAlpha = 1;
   if (S.flash) { ctx.fillStyle = 'rgba(255,70,50,' + S.flash + ')'; ctx.fillRect(0, 0, W, H); }
   ctx.restore();
@@ -484,9 +585,9 @@ makeWorld();
 if (shot) {
   if (shot === 'start') { S.screen = 'title'; S.time = 2.2; }
   else if (shot === 'landing') {
-    reset(2); S.ringsHit = 10; S.score = 6850; S.parcels = 3; S.left = 48; S.fuel = 63;
-    S.x = .12; S.y = .18; S.bank = -.18; S.message = 'Final approach — runway ahead!'; S.messageT = 9;
-    for (let i = 0; i < 90; i++) update(1 / 60);
+    reset(2); S.ringsHit = 11; S.score = 6850; S.parcels = 3; S.left = 48; S.fuel = 63; S.speed = 122;
+    S.x = .1; S.y = .3; S.bank = -.14; S.message = 'Final approach — runway ahead!'; S.messageT = 9;
+    for (let i = 0; i < 55; i++) update(1 / 60); S.speed = 122;
     S.message = 'Final approach — runway ahead!'; S.messageT = 9;
   } else if (shot === 'end') {
     reset(2); S.score = 9250; S.ringsHit = 12; S.parcels = 4; S.distance = 38.6;
